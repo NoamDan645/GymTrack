@@ -375,3 +375,4 @@ label.field > * { font-size: 16px; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   .anim img.f2 { animation: none; opacity: 0; }
 }
+.pe-item + .pe-item { border-top: 1px solid var(--line); }

@@ -52,11 +52,26 @@ function normalize(d) {
   d.settings = Object.assign({ rest: 60, theme: 'auto', sound: true }, d.settings || {});
   for (const [id, def] of Object.entries(DEFAULT_EXERCISES)) {
     const ex = d.exercises[id];
-    if (ex && !ex.muscles && def.muscles) ex.muscles = clone(def.muscles);
+    if (!ex) d.exercises[id] = clone(def); // תרגיל חדש בגרסה (למשל פרפר)
+    else if (!ex.muscles && def.muscles) ex.muscles = clone(def.muscles);
   }
+  migrateLayout(d);
   for (const p of Object.values(d.plans)) p.list = (p.list || []).filter((id) => d.exercises[id]);
   for (const s of d.sessions) { s.ex = s.ex || {}; s.id = s.id || 's' + Math.random().toString(36).slice(2); }
   return d;
+}
+/* מעבר חד-פעמי לחלוקה החדשה של האימונים (בלי זוגות). תרגילים שהמשתמש הוסיף בעצמו נשארים בסוף אותו אימון.
+   הסימון נשמר בתוך כל תוכנית, כדי שיעבור גם דרך הגיליון. */
+var layoutMigrated = false;
+function migrateLayout(d) {
+  if (Object.values(d.plans).some((p) => p && p.layout >= PLAN_LAYOUT)) return;
+  layoutMigrated = true;
+  for (const [pid, def] of Object.entries(DEFAULT_PLANS)) {
+    const old = d.plans[pid] || {};
+    const custom = (old.list || []).filter((id) => !DEFAULT_EXERCISES[id] && !def.list.includes(id));
+    d.plans[pid] = Object.assign({}, old, { id: pid, name: def.name, sub: def.sub, list: def.list.concat(custom), layout: PLAN_LAYOUT });
+    if (d.plans[pid].runMin == null) d.plans[pid].runMin = def.runMin;
+  }
 }
 function load() {
   try {
@@ -88,6 +103,7 @@ function saveDraft() {
 }
 
 let db = load();
+if (layoutMigrated) save(); // שומרים מיד את החלוקה החדשה, וגם מעדכנים את הגיליון
 let draft = loadDraft();
 const ui = { openPairs: new Set(), chartKey: 'run:sec', form: null, sheetEx: null };
 
@@ -142,7 +158,8 @@ function weightDelta(a, b) {
   return `${d > 0 ? 'עלייה' : 'ירידה'} של ${n(Math.abs(d))} ${KG}`;
 }
 const lpOf = (id) => lastPerf(id, draft && draft.editId ? draft.editId : undefined);
-const pairsOf = (list) => { const out = []; for (let i = 0; i < list.length; i += 2) out.push(list.slice(i, i + 2)); return out; };
+/* כל תרגיל עומד בפני עצמו: כל קבוצה מכילה תרגיל אחד, ולכן המנוחה מתחילה אחרי כל סט */
+const pairsOf = (list) => list.map((id) => [id]);
 
 const LOCAL = new Set(LOCAL_IMAGES.map((x) => x[0]));
 const imgSrc = (key, i) => (LOCAL.has(key) ? `img/${key}_${i}.jpg` : `${REMOTE_IMG_BASE}${encodeURIComponent(key)}/${i}.jpg`);
@@ -370,7 +387,6 @@ function viewHome() {
     h += `<a class="card last p${esc(last.plan)}" href="#/log">
       <p class="eyebrow">האימון האחרון · ${rel(last.date)}</p>
       <h3>${esc(p ? p.name : 'אימון ' + last.plan)}<span class="muted small">${fmtDate(last.date)}</span></h3>
-      ${p && p.sub ? `<p class="muted small">${esc(p.sub)}</p>` : ''}
       <div class="kv">${last.feel ? `<span class="tag ok">הרגיש ${esc(last.feel)}</span>` : ''}${runTags(last.run)}</div>
       ${sessLines(last, 4)}
     </a>`;
@@ -590,10 +606,10 @@ function pairsHtml() {
       if (ok) doneRounds++;
       dots += `<i class="${ok ? 'on' : ''}"></i>`;
     }
-    const state = fin ? 'הושלם' : open ? `סבב ${Math.min(doneRounds + 1, rounds)} מתוך ${rounds}` : 'פתח';
+    const state = fin ? 'הושלם' : open ? `סט ${Math.min(doneRounds + 1, rounds)} מתוך ${rounds}` : 'פתח';
     return `<section class="pair ${fin ? 'done' : ''} ${pi === cur ? 'cur' : ''}" id="pair-${pi}">
       <button type="button" class="pair-h" data-act="togglePair" data-pi="${pi}">
-        <span>${ids.length > 1 ? 'זוג' : 'תרגיל'} ${pi + 1}</span>
+        <span>תרגיל ${pi + 1} מתוך ${ps.length}</span>
         <span class="state">${state}<span class="dots">${dots}</span></span>
       </button>
       ${ids.map((id) => exRow(id, open)).join('<div class="plus"></div>')}
@@ -973,7 +989,6 @@ function viewLog() {
     h += `<details class="sess p${esc(s.plan)}">
       <summary><span class="let">${esc(s.plan)}</span><span class="t"><b>${dayName(s.date)}, ${fmtDate(s.date)}</b><span>${bits.join(' · ')}</span></span><span class="muted small">${rel(s.date)}</span></summary>
       <div class="body">
-        ${p && p.sub ? `<p class="muted small" style="margin-top:12px">${esc(p.name)} · ${esc(p.sub)}</p>` : ''}
         ${sessLines(s)}
         ${s.run ? `<div class="kv">${runTags(s.run)}${s.run.sec && s.run.km ? `<span class="tag plain">קצב ${fmtTime(s.run.sec / s.run.km)} לק"מ</span>` : ''}</div>` : ''}
         ${s.dur ? `<p class="muted small" style="margin-top:10px">משך האימון: ${s.dur} דקות</p>` : ''}
@@ -996,7 +1011,7 @@ function viewSettings() {
     <p class="sect">טיימר מנוחה</p>
     <section class="card" style="margin-top:8px">
       <div class="row" style="justify-content:space-between">
-        <span>זמן מנוחה בין סבבים</span>
+        <span>זמן מנוחה בין סטים</span>
         <div class="stp" style="flex:none;width:170px"><div class="ctl">
           <button type="button" data-act="rest" data-d="-15" aria-label="פחות">−</button>
           <input readonly id="rest-v" value="${st.rest}" aria-label="שניות מנוחה">
@@ -1046,13 +1061,12 @@ function viewPlan(pid) {
         <label class="field" style="margin-top:0">יעד ריצה (דקות)<input inputmode="numeric" data-in="plan" data-plan="${esc(pid)}" data-f="runMin" value="${p.runMin != null ? n(p.runMin) : ''}" autocomplete="off"></label>
       </div>
     </section>
-    <p class="sect">תרגילים לפי הסדר · כל שניים רצופים הם זוג</p>
+    <p class="sect">תרגילים לפי הסדר</p>
     <p class="muted small" style="margin:4px 4px 0">לחיצה על תרגיל פותחת עריכה, וגם העברה או העתקה לאימון אחר.</p>
     <div class="list" style="margin-top:8px">`;
   if (!p.list.length) h += '<div class="item"><span class="muted">אין תרגילים. מוסיפים עם הכפתור למטה.</span></div>';
   let idx = 0;
   ps.forEach((ids, pi) => {
-    h += `<div class="pe-pair">${ids.length > 1 ? 'זוג' : 'תרגיל בודד'} ${pi + 1}</div>`;
     for (const id of ids) {
       const ex = exDef(id);
       const i = idx++;

@@ -1,13 +1,13 @@
 /* Service worker: מאפשר לאפליקציה לעבוד גם בלי קליטה במכון.
    קוד האפליקציה: קודם רשת (כדי לקבל עדכונים), ואם אין קליטה אז מהמטמון.
    תמונות: קודם מהמטמון, כי הן לא משתנות. */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = 'gym-shell-' + VERSION;
 const IMAGES = 'gym-img-' + VERSION;
 
 const SHELL_FILES = ['./', 'index.html', 'style.css', 'app.js', 'data.js', 'muscles.js', 'sync.js', 'sheets-backup.gs', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 const IMAGE_KEYS = [
-  'Machine_Bench_Press', 'Seated_Cable_Rows', 'Seated_Dumbbell_Press', 'Machine_Shoulder_Military_Press',
+  'Machine_Bench_Press', 'Butterfly', 'Seated_Cable_Rows', 'Seated_Dumbbell_Press', 'Machine_Shoulder_Military_Press',
   'Wide-Grip_Lat_Pulldown', 'Side_Lateral_Raise', 'Triceps_Pushdown', 'Dumbbell_Bicep_Curl',
   'Standing_Biceps_Cable_Curl', 'Crunches', 'Barbell_Squat', 'Flat_Bench_Lying_Leg_Raise', 'Leg_Extensions',
   'Hyperextensions_Back_Extensions', 'Seated_Leg_Curl', 'Plank', 'Barbell_Hip_Thrust', 'Seated_Calf_Raise',

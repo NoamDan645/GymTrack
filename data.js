@@ -5,6 +5,7 @@
 // תמונות שנמצאות בתיקיית img (לכל אחת שתי תמונות: _0 התחלה, _1 סיום)
 const LOCAL_IMAGES = [
   ['Machine_Bench_Press', 'לחיצת חזה במכונה'],
+  ['Butterfly', 'פרפר במכונה'],
   ['Seated_Cable_Rows', 'חתירה בכבל'],
   ['Seated_Dumbbell_Press', 'לחיצת כתפיים, משקולות'],
   ['Machine_Shoulder_Military_Press', 'לחיצת כתפיים, מכונה'],
@@ -34,6 +35,12 @@ const DEFAULT_EXERCISES = {
     img: 'Machine_Bench_Press',
     muscles: { p: ['chest'], s: ['shoulders','triceps'] },
     tips: ['שכמות אחורה ולמטה, חזה פתוח', 'מרפקים מעט מתחת לגובה הכתפיים', 'דוחפים בנשיפה, חוזרים לאט ובשליטה'],
+  },
+  pec_fly: {
+    id: 'pec_fly', name: 'פרפר', sets: 3, reps: '12', repsDef: 12, kind: 'weight', step: 5,
+    img: 'Butterfly',
+    muscles: { p: ['chest'], s: ['shoulders'] },
+    tips: ['גב צמוד למשענת, ידיות בגובה החזה', 'מרפקים מעט כפופים וקבועים לאורך כל התנועה', 'מקרבים בכיווץ חזה, וחוזרים לאט עד מתיחה נוחה'],
   },
   cable_row: {
     id: 'cable_row', name: 'חתירה בכבל בישיבה', sets: 3, reps: '10', repsDef: 10, kind: 'weight', step: 5,
@@ -133,15 +140,16 @@ const DEFAULT_EXERCISES = {
   },
 };
 
-/* הרשימה שטוחה: כל שני תרגילים רצופים הם זוג (סופרסט) */
+/* כל תרגיל עומד בפני עצמו (בלי זוגות). הרגליים בתחילת אימון A, כדי שינוחו לפני הריצה. */
+const PLAN_LAYOUT = 2;
 const DEFAULT_PLANS = {
   A: {
-    id: 'A', name: 'אימון A', sub: 'פלג גוף עליון', runMin: 12,
-    list: ['chest_press', 'cable_row', 'shoulder_press', 'lat_pulldown', 'lateral_raise', 'triceps_pushdown', 'biceps_curl', 'crunch'],
+    id: 'A', name: 'אימון A', sub: 'רגליים, חזה ויד קדמית', runMin: 12, layout: PLAN_LAYOUT,
+    list: ['squat', 'leg_ext', 'leg_curl', 'calf_raise', 'chest_press', 'pec_fly', 'biceps_curl', 'crunch'],
   },
   B: {
-    id: 'B', name: 'אימון B', sub: 'רגליים ובטן', runMin: 12,
-    list: ['squat', 'leg_raise', 'leg_ext', 'back_ext', 'leg_curl', 'plank', 'hip_thrust', 'calf_raise'],
+    id: 'B', name: 'אימון B', sub: 'גב, כתפיים ויד אחורית', runMin: 12, layout: PLAN_LAYOUT,
+    list: ['lat_pulldown', 'cable_row', 'shoulder_press', 'lateral_raise', 'triceps_pushdown', 'back_ext', 'leg_raise', 'plank'],
   },
 };
 
