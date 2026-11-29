@@ -1047,6 +1047,7 @@ function viewPlan(pid) {
       </div>
     </section>
     <p class="sect">תרגילים לפי הסדר · כל שניים רצופים הם זוג</p>
+    <p class="muted small" style="margin:4px 4px 0">לחיצה על תרגיל פותחת עריכה, וגם העברה או העתקה לאימון אחר.</p>
     <div class="list" style="margin-top:8px">`;
   if (!p.list.length) h += '<div class="item"><span class="muted">אין תרגילים. מוסיפים עם הכפתור למטה.</span></div>';
   let idx = 0;
@@ -1072,6 +1073,37 @@ function viewPlan(pid) {
   return h;
 }
 
+/* העברה או העתקה של תרגיל לאימון אחר. ההיסטוריה של התרגיל נשמרת, כי היא קשורה לתרגיל ולא לאימון. */
+function transferHtml(pid, id) {
+  const others = Object.keys(db.plans).filter((k) => k !== pid);
+  if (!others.length) return '';
+  return `<section class="card" style="margin-top:0;margin-bottom:6px">
+    <h3>העברה לאימון אחר</h3>
+    ${others.map((k) => {
+      const p = db.plans[k];
+      const has = p.list.includes(id);
+      const a = `data-from="${esc(pid)}" data-to="${esc(k)}" data-ex="${esc(id)}"`;
+      return `<div class="row p${esc(k)}" style="flex-wrap:wrap">
+        <button type="button" class="btn sm primary" style="flex:1" data-act="transferEx" data-mode="move" ${a}>העבר ל${esc(p.name)}</button>
+        <button type="button" class="btn sm line" style="flex:1" data-act="transferEx" data-mode="copy" ${a} ${has ? 'disabled' : ''}>${has ? `כבר נמצא ב${esc(p.name)}` : `העתק ל${esc(p.name)}`}</button>
+      </div>`;
+    }).join('')}
+    <p class="muted small" style="margin-top:8px">התרגיל נכנס לסוף האימון, ואפשר לסדר אותו שם בחצים. ההיסטוריה שלו נשמרת.</p>
+  </section>`;
+}
+function transferEx(from, to, id, mode) {
+  const src = db.plans[from], dst = db.plans[to];
+  if (!src || !dst || !db.exercises[id]) return;
+  const already = dst.list.includes(id);
+  if (!already) dst.list.push(id);
+  if (mode === 'move') src.list = src.list.filter((x) => x !== id);
+  save();
+  const name = db.exercises[id].name;
+  const msg = mode === 'move'
+    ? (already ? `${name} כבר היה ב${dst.name}, והוסר מ${src.name}` : `${name} הועבר ל${dst.name}`)
+    : `${name} הועתק ל${dst.name}`;
+  closeSheet(() => { render(); toast(msg); });
+}
 function exForm(pid, index) {
   const isNew = index == null;
   const id = isNew ? null : db.plans[pid].list[index];
@@ -1080,6 +1112,7 @@ function exForm(pid, index) {
   const kinds = [['weight', 'משקל וחזרות'], ['body', 'חזרות בלבד'], ['time', 'זמן (שניות)']];
   return `<div class="grab"></div>
     <div class="sheet-h"><h2>${isNew ? 'תרגיל חדש' : 'עריכת תרגיל'}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="סגור">${IC.x}</button></div>
+    ${isNew ? '' : transferHtml(pid, id)}
     <form id="ex-form" autocomplete="off">
       <label class="field" style="margin-top:0">שם התרגיל<input type="text" name="name" value="${esc(ex.name)}" required></label>
       <div class="form-2">
@@ -1367,6 +1400,17 @@ const actions = {
   },
   editEx: (el) => openSheet(exForm(el.dataset.plan, +el.dataset.i), 'p' + el.dataset.plan),
   addEx: (el) => openSheet(exForm(el.dataset.plan, null), 'p' + el.dataset.plan),
+  transferEx: (el) => {
+    const { from, to, ex: id, mode } = el.dataset;
+    if (mode === 'copy') return transferEx(from, to, id, 'copy');
+    const name = (db.exercises[id] || {}).name || 'התרגיל';
+    confirmSheet({
+      title: `להעביר את "${name}" ל${db.plans[to].name}?`,
+      text: `התרגיל ייצא מ${db.plans[from].name} וייכנס לסוף ${db.plans[to].name}. ההיסטוריה שלו נשמרת.`,
+      ok: 'העבר',
+      onOk: () => transferEx(from, to, id, 'move'),
+    });
+  },
   toggleMuscle: (el) => {
     if (!ui.form) return;
     const m = ui.form.muscles, k = el.dataset.m;
