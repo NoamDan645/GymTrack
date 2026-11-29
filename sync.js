@@ -67,6 +67,7 @@ async function pushSync(force) {
   refreshSyncUi();
   try {
     const res = await callSheet({ action: 'push', force: !!force, db });
+    noteScriptVersion(res);
     if (res.ok) {
       gsync.last = new Date().toISOString();
       gsync.status = 'ok';
@@ -98,14 +99,18 @@ async function pullSync() {
   toast('מושך מהגיליון');
   try {
     const res = await callSheet({ action: 'pull' });
+    noteScriptVersion(res);
     if (!res.ok) { toast(res.error || 'המשיכה נכשלה'); return; }
     const d = res.db;
     confirmSheet({
       title: 'למשוך מהגיליון?',
-      text: `בגיליון יש ${d.sessions.length} אימונים ו-${d.weights.length} שקילות. הנתונים שבמכשיר יוחלפו בהם.`,
+      text: `בגיליון יש ${d.sessions.length} אימונים ו-${d.weights.length} שקילות. הנתונים שבמכשיר יוחלפו בהם.${d.nutrition ? '' : ' התזונה שבמכשיר נשארת, כי הסקריפט בגיליון עוד לא מגבה אותה.'}`,
       ok: 'משוך',
       onOk: () => {
+        // סקריפט ישן לא מחזיר תזונה: שומרים את התזונה שבמכשיר
+        const localFood = !d.nutrition ? db.nutrition : null;
         db = normalize(d);
+        if (localFood) db.nutrition = localFood;
         syncSuppress = true;
         save();
         syncSuppress = false;
@@ -134,6 +139,7 @@ async function connectSync(url, secret) {
     const res = await callSheet({ action: 'ping' }, url, secret);
     if (!res.ok) { toast(res.error || 'החיבור נכשל'); return; }
     gsync = Object.assign({}, SYNC_DEFAULTS, { url, secret, auto: true });
+    noteScriptVersion(res);
     saveSyncCfg();
     await pushSync(false);
     render();
@@ -141,6 +147,29 @@ async function connectSync(url, secret) {
   } catch (e) {
     toast(syncErrText(e));
   }
+}
+
+/* גרסה 2 של הסקריפט מגבה גם תזונה ומחזירה version בכל תשובה */
+const SCRIPT_VERSION = 2;
+function noteScriptVersion(res) {
+  if (!res || typeof res !== 'object') return;
+  gsync.scriptOld = !(res.version >= SCRIPT_VERSION);
+  saveSyncCfg();
+}
+function scriptUpdateHtml() {
+  if (!gsync.scriptOld) return '';
+  return `<div class="card" style="background:var(--warnbg);box-shadow:none;margin-top:10px">
+    <b style="color:var(--warn)">יש גרסה חדשה לסקריפט בגיליון</b>
+    <p class="small" style="margin-top:6px">הגרסה החדשה מגבה גם את התזונה והמים. עד שתעדכן, התזונה נשמרת רק במכשיר.</p>
+    <ol class="small" style="margin:8px 0 0;padding-inline-start:20px;display:grid;gap:4px">
+      <li>לוחצים "העתק את הסקריפט" למטה.</li>
+      <li>בגיליון: <bdi>Extensions</bdi> ואז <bdi>Apps Script</bdi>. מוחקים את הקוד הישן ומדביקים את החדש.</li>
+      <li><b>מחליפים שוב את <bdi>CHANGE_ME</bdi> באותה סיסמה שהייתה.</b> שומרים.</li>
+      <li><bdi>Deploy</bdi>, אז <bdi>Manage deployments</bdi>, עיפרון (עריכה), בשדה <bdi>Version</bdi> בוחרים <bdi>New version</bdi>, ואז <bdi>Deploy</bdi>. הכתובת נשארת אותה כתובת.</li>
+      <li>חוזרים לכאן ולוחצים "סנכרן עכשיו".</li>
+    </ol>
+    <button type="button" class="btn sm line" style="margin-top:10px" data-act="syncCopy">העתק את הסקריפט</button>
+  </div>`;
 }
 
 /* ---------- ממשק ---------- */
@@ -162,7 +191,7 @@ function syncStatusHtml() {
 
 function syncCardInner() {
   if (!syncReady()) {
-    return `<p class="muted small">כל אימון ושקילה יישמרו אוטומטית בגיליון Google בדרייב שלך. אפשר לקרוא ולערוך אותו שם.</p>
+    return `<p class="muted small">כל אימון, שקילה, ארוחה וכוס מים יישמרו אוטומטית בגיליון Google בדרייב שלך. אפשר לקרוא ולערוך אותו שם.</p>
       <ol class="muted small" style="margin:10px 0 0;padding-inline-start:20px;display:grid;gap:4px">
         <li>פותחים גיליון חדש ב-<bdi>Google Sheets</bdi>.</li>
         <li>בתפריט: <bdi>Extensions</bdi> (תוספים), ואז <bdi>Apps Script</bdi>.</li>
@@ -176,6 +205,7 @@ function syncCardInner() {
       <div class="stack"><button type="button" class="btn primary" data-act="syncConnect">חבר וגבה</button></div>`;
   }
   return `${syncStatusHtml()}
+    ${scriptUpdateHtml()}
     ${gsync.status === 'conflict' ? '' : `<div class="row" style="margin-top:12px"><button type="button" class="btn sm line" data-act="syncNow">סנכרן עכשיו</button><button type="button" class="btn sm line" data-act="syncPull">משוך מהגיליון</button></div>`}
     <div class="row" style="justify-content:space-between;margin-top:12px"><span>סנכרון אוטומטי</span>
       <div class="seg" style="width:170px"><button type="button" class="${gsync.auto ? 'on' : ''}" data-act="syncAuto" data-v="1">פועל</button><button type="button" class="${gsync.auto ? '' : 'on'}" data-act="syncAuto" data-v="0">כבוי</button></div></div>

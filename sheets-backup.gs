@@ -16,11 +16,18 @@
  */
 const SECRET = 'CHANGE_ME';
 
-const TAB = { sessions: 'אימונים', sets: 'סטים', weights: 'משקל גוף', config: 'הגדרות' };
+const TAB = { sessions: 'אימונים', sets: 'סטים', weights: 'משקל גוף', food: 'תזונה', water: 'מים', config: 'הגדרות' };
 const H_SESSIONS = ['תאריך', 'אימון', 'איך הרגיש', 'הערה', 'זמן ריצה (דק:שנ)', 'מרחק (ק"מ)', 'קלוריות', 'משך האימון (דקות)', 'מזהה'];
 const H_SETS = ['תאריך', 'אימון', 'תרגיל', 'סט', 'משקל (ק"ג)', 'חזרות או שניות', 'הערה לתרגיל', 'מזהה אימון', 'מזהה תרגיל'];
 const H_WEIGHTS = ['תאריך', 'משקל (ק"ג)'];
+const H_FOOD = ['תאריך', 'ארוחה', 'מה אכלתי', 'קלוריות', 'חלבון (גרם)', 'מזהה'];
+const H_WATER = ['תאריך', 'כוסות מים'];
 const CHUNK = 40000;
+const VERSION = 2;
+const SLOT_HE = { breakfast: 'בוקר', lunch: 'צהריים', dinner: 'ערב', snack: 'נשנוש' };
+// גרסה 1 של הסקריפט חישבה את סימן העריכה רק על שלוש הלשוניות הראשונות
+const HASH_KEYS_V1 = ['sessions', 'sets', 'weights'];
+const HASH_KEYS_V2 = ['sessions', 'sets', 'weights', 'food', 'water'];
 
 /* ---------- כניסות ---------- */
 
@@ -51,31 +58,38 @@ function out_(obj) {
 function handle_(body) {
   const props = PropertiesService.getScriptProperties();
   const cur = readTables_();
+  const saveHash = function (t) {
+    props.setProperty('hash', tablesHash_(t, HASH_KEYS_V2));
+    props.setProperty('hashv', '2');
+  };
   if (body.action === 'ping') {
-    return { ok: true, sessions: Math.max(0, cur.sessions.length - 1), weights: Math.max(0, cur.weights.length - 1) };
+    return { ok: true, version: VERSION, sessions: Math.max(0, cur.sessions.length - 1), weights: Math.max(0, cur.weights.length - 1) };
   }
   if (body.action === 'pull') {
-    if (!cur.sessions.length && !cur.config.length) return { ok: false, error: 'הגיליון ריק' };
+    if (!cur.sessions.length && !cur.config.length) return { ok: false, error: 'הגיליון ריק', version: VERSION };
     const db = tablesToDb_(cur);
-    props.setProperty('hash', tablesHash_(cur));
-    return { ok: true, db: db };
+    saveHash(cur);
+    return { ok: true, version: VERSION, db: db };
   }
   if (body.action === 'push') {
-    if (!body.db) return { ok: false, error: 'לא התקבלו נתונים' };
+    if (!body.db) return { ok: false, error: 'לא התקבלו נתונים', version: VERSION };
     const stored = props.getProperty('hash');
-    const hasData = cur.sessions.length > 1 || cur.weights.length > 1;
+    const keys = props.getProperty('hashv') === '2' ? HASH_KEYS_V2 : HASH_KEYS_V1;
+    const hasData = cur.sessions.length > 1 || cur.weights.length > 1 || cur.food.length > 1 || cur.water.length > 1;
     // הגיליון נערך ידנית מאז הסנכרון האחרון, או שהוא מכיל נתונים ועוד לא סונכרן: לא דורסים בלי אישור
-    const edited = stored ? stored !== tablesHash_(cur) : hasData;
-    if (edited && !body.force) return { ok: false, conflict: true };
+    const edited = stored ? stored !== tablesHash_(cur, keys) : hasData;
+    if (edited && !body.force) return { ok: false, conflict: true, version: VERSION };
     const t = dbToTables_(body.db);
     writeSheet_('sessions', t.sessions, [1, 5, 9]);
     writeSheet_('sets', t.sets, [1, 8, 9]);
     writeSheet_('weights', t.weights, [1]);
+    writeSheet_('food', t.food, [1, 6]);
+    writeSheet_('water', t.water, [1]);
     writeSheet_('config', t.config, [1]);
-    props.setProperty('hash', tablesHash_(readTables_()));
-    return { ok: true, at: new Date().toISOString() };
+    saveHash(readTables_());
+    return { ok: true, version: VERSION, at: new Date().toISOString() };
   }
-  return { ok: false, error: 'פעולה לא מוכרת' };
+  return { ok: false, error: 'פעולה לא מוכרת', version: VERSION };
 }
 
 /* ---------- קריאה וכתיבה בגיליון ---------- */
@@ -153,8 +167,8 @@ function hash_(str) {
   return String(h >>> 0) + ':' + str.length;
 }
 
-function tablesHash_(t) {
-  const norm = ['sessions', 'sets', 'weights'].map(function (k) {
+function tablesHash_(t, keys) {
+  const norm = (keys || HASH_KEYS_V2).map(function (k) {
     return (t[k] || []).map(function (r) { return r.map(function (x) { return isDate_(x) ? date_(x) : s_(x); }); });
   });
   return hash_(JSON.stringify(norm));
@@ -186,10 +200,25 @@ function dbToTables_(db) {
   });
   (db.weights || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; })
     .forEach(function (w) { weights.push([w.date, w.kg]); });
-  const cfg = JSON.stringify({ v: 1, exercises: exercises, plans: plans, settings: db.settings || {}, lastBackup: db.lastBackup || null });
+  // תזונה: שורה לכל ארוחה שנרשמה, ושורה לכל יום עם מים
+  const food = [H_FOOD];
+  const water = [H_WATER];
+  const nut = db.nutrition || null;
+  if (nut && nut.days) {
+    Object.keys(nut.days).sort().forEach(function (date) {
+      const day = nut.days[date] || {};
+      (day.meals || []).forEach(function (m) {
+        food.push([date, SLOT_HE[m.slot] || m.slot || '', m.name || '', m.kcal == null ? '' : m.kcal, m.protein == null ? '' : m.protein, m.id || '']);
+      });
+      if (day.water) water.push([date, day.water]);
+    });
+  }
+  const cfgObj = { v: 1, exercises: exercises, plans: plans, settings: db.settings || {}, lastBackup: db.lastBackup || null };
+  if (nut) cfgObj.nutrition = { profile: nut.profile || null, menu: nut.menu || [] };
+  const cfg = JSON.stringify(cfgObj);
   const config = [];
   for (let i = 0; i < cfg.length; i += CHUNK) config.push([cfg.slice(i, i + CHUNK)]);
-  return { sessions: sessions, sets: sets, weights: weights, config: config };
+  return { sessions: sessions, sets: sets, weights: weights, food: food, water: water, config: config };
 }
 
 function tablesToDb_(t) {
@@ -254,5 +283,38 @@ function tablesToDb_(t) {
     if (date && kg !== null && kg > 0) weights.push({ id: 'w' + date.replace(/-/g, ''), date: date, kg: kg });
   });
 
-  return Object.assign({}, cfg, { v: 1, exercises: exercises, plans: plans, sessions: sessions, weights: weights });
+  const out = Object.assign({}, cfg, { v: 1, exercises: exercises, plans: plans, sessions: sessions, weights: weights });
+
+  // תזונה: פרופיל ותפריט מההגדרות, ימים מהלשוניות "תזונה" ו"מים"
+  const foodRows = (t.food || []).slice(1);
+  const waterRows = (t.water || []).slice(1);
+  if (cfg.nutrition || foodRows.length || waterRows.length) {
+    const slotByHe = {};
+    Object.keys(SLOT_HE).forEach(function (k) { slotByHe[SLOT_HE[k]] = k; });
+    const days = {};
+    const day = function (date) { return days[date] || (days[date] = { meals: [], water: 0 }); };
+    foodRows.forEach(function (r, i) {
+      const date = date_(r[0]);
+      const name = s_(r[2]).trim();
+      if (!date || !name) return;
+      const slotTxt = s_(r[1]).trim();
+      day(date).meals.push({
+        id: s_(r[5]).trim() || 'f' + date.replace(/-/g, '') + '-' + i,
+        slot: slotByHe[slotTxt] || (SLOT_HE[slotTxt] ? slotTxt : 'snack'),
+        name: name,
+        kcal: numOrNull_(r[3]) || 0,
+        protein: numOrNull_(r[4]) || 0,
+      });
+    });
+    waterRows.forEach(function (r) {
+      const date = date_(r[0]);
+      const cups = numOrNull_(r[1]);
+      if (date && cups !== null && cups > 0) day(date).water = Math.round(cups);
+    });
+    const nut = cfg.nutrition || {};
+    out.nutrition = { profile: nut.profile || null, menu: nut.menu || null, days: days };
+  } else {
+    delete out.nutrition;
+  }
+  return out;
 }

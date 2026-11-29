@@ -46,6 +46,7 @@ function freshDb() {
     weights: [],
     settings: { rest: 60, theme: 'auto', sound: true },
     lastBackup: null,
+    nutrition: { profile: null, menu: defaultMenu(), days: {} },
   };
 }
 function normalize(d) {
@@ -56,6 +57,7 @@ function normalize(d) {
   d.weights = (Array.isArray(d.weights) ? d.weights : []).filter((w) => w && /^\d{4}-\d{2}-\d{2}$/.test(w.date) && Number.isFinite(w.kg) && w.kg > 0);
   for (const w of d.weights) w.id = w.id || 'w' + Math.random().toString(36).slice(2);
   d.settings = Object.assign({ rest: 60, theme: 'auto', sound: true }, d.settings || {});
+  normalizeNutrition(d);
   for (const [id, def] of Object.entries(DEFAULT_EXERCISES)) {
     const ex = d.exercises[id];
     if (!ex) d.exercises[id] = clone(def); // תרגיל חדש בגרסה (למשל פרפר)
@@ -345,6 +347,7 @@ function render() {
   else if (r.name === 'done') html = viewDone(r.a);
   else if (r.name === 'log') { html = viewLog(); tab = 'log'; }
   else if (r.name === 'set') { html = r.a === 'plan' && db.plans[r.b] ? viewPlan(r.b) : viewSettings(); tab = 'set'; }
+  else if (r.name === 'food') { html = `<div class="pA">${r.a === 'menu' ? viewFoodMenu() : r.a === 'setup' ? viewFoodSetup(!db.nutrition.profile) : viewFood()}</div>`; tab = 'food'; }
   else html = viewHome();
   const app = $('#app');
   app.innerHTML = html;
@@ -352,6 +355,7 @@ function render() {
   $$('#nav a').forEach((a) => {
     a.classList.toggle('on', a.dataset.tab === tab);
     a.classList.toggle('live', a.dataset.tab === 'home' && !!draft && r.name !== 'w');
+    if (a.dataset.tab === 'food') a.hidden = db.settings.showNutrition === false;
   });
   window.scrollTo(0, 0);
   if (r.name === 'w') { updateProgress(); updateClock(); }
@@ -406,6 +410,7 @@ function viewHome() {
     h += '<section class="card"><h3>עוד אין אימונים</h3><p class="muted">בוחרים אימון למעלה ומתחילים.</p></section>';
   }
 
+  h += foodHomeLine();
   h += weightCard();
   const month = today.slice(0, 7);
   const weekStart = iso(start);
@@ -1212,6 +1217,8 @@ function viewSettings() {
       </div>
     </section>
 
+    ${foodSettingsSection()}
+
     <p class="sect">מראה</p>
     <section class="card" style="margin-top:8px"><div class="seg">${themes.map(([k, l]) => `<button type="button" class="${st.theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></section>
 
@@ -1430,7 +1437,12 @@ function importData(file) {
       title: 'לשחזר מהגיבוי?',
       text: `בקובץ יש ${d.sessions.length} אימונים. הנתונים שבמכשיר (${db.sessions.length} אימונים) יוחלפו.`,
       ok: 'שחזר',
-      onOk: () => { db = normalize(d); save(); applyTheme(); render(); toast('הגיבוי שוחזר'); },
+      onOk: () => {
+        const localFood = !d.nutrition ? db.nutrition : null; // גיבוי ישן בלי תזונה: לא מוחקים את התזונה שבמכשיר
+        db = normalize(d);
+        if (localFood) db.nutrition = localFood;
+        save(); applyTheme(); render(); toast('הגיבוי שוחזר');
+      },
     });
   };
   fr.readAsText(file);
@@ -1676,7 +1688,7 @@ const actions = {
   },
 };
 
-Object.assign(actions, syncActions);
+Object.assign(actions, syncActions, foodActions);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
@@ -1715,6 +1727,8 @@ document.addEventListener('submit', (e) => {
   if (e.target.id === 'ex-form') { e.preventDefault(); saveExForm(e.target); }
   if (e.target.id === 'weigh-form') { e.preventDefault(); saveWeigh(e.target); }
   if (e.target.id === 'goal-form') { e.preventDefault(); saveGoal(e.target); }
+  if (e.target.id === 'food-setup') { e.preventDefault(); saveFoodSetup(e.target); }
+  if (e.target.id === 'meal-form') { e.preventDefault(); saveMealForm(e.target); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'img-q') { e.preventDefault(); imgSearch(); }
