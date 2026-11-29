@@ -37,7 +37,7 @@ const DEFAULT_EXERCISES = {
     tips: ['שכמות אחורה ולמטה, חזה פתוח', 'מרפקים מעט מתחת לגובה הכתפיים', 'דוחפים בנשיפה, חוזרים לאט ובשליטה'],
   },
   pec_fly: {
-    id: 'pec_fly', name: 'פרפר', sets: 3, reps: '12', repsDef: 12, kind: 'weight', step: 5,
+    id: 'pec_fly', name: 'פרפר במכונה', sets: 3, reps: '12', repsDef: 12, kind: 'weight', step: 5,
     img: 'Butterfly',
     muscles: { p: ['chest'], s: ['shoulders'] },
     tips: ['גב צמוד למשענת, ידיות בגובה החזה', 'מרפקים מעט כפופים וקבועים לאורך כל התנועה', 'מקרבים בכיווץ חזה, וחוזרים לאט עד מתיחה נוחה'],

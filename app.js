@@ -55,6 +55,8 @@ function normalize(d) {
     if (!ex) d.exercises[id] = clone(def); // תרגיל חדש בגרסה (למשל פרפר)
     else if (!ex.muscles && def.muscles) ex.muscles = clone(def.muscles);
   }
+  if (d.exercises.pec_fly && d.exercises.pec_fly.name === 'פרפר') d.exercises.pec_fly.name = 'פרפר במכונה';
+  if (d.exercises.pec_fly && !d.exercises.pec_fly.img) d.exercises.pec_fly.img = 'Butterfly';
   migrateLayout(d);
   for (const p of Object.values(d.plans)) p.list = (p.list || []).filter((id) => d.exercises[id]);
   for (const s of d.sessions) { s.ex = s.ex || {}; s.id = s.id || 's' + Math.random().toString(36).slice(2); }
