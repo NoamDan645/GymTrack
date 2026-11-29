@@ -1,7 +1,7 @@
 /* Service worker: מאפשר לאפליקציה לעבוד גם בלי קליטה במכון.
    קוד האפליקציה: קודם רשת (כדי לקבל עדכונים), ואם אין קליטה אז מהמטמון.
    תמונות: קודם מהמטמון, כי הן לא משתנות. */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = 'gym-shell-' + VERSION;
 const IMAGES = 'gym-img-' + VERSION;
 

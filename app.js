@@ -31,6 +31,12 @@ const IC = {
 };
 
 /* ---------- אחסון ---------- */
+/* תרגיל שדילגו עליו נשמר עם הערה שמתחילה ב"דילגתי", כדי שהסימון יעבור גם דרך הגיליון.
+   מוגדר כאן, לפני טעינת הנתונים, כי normalize משתמש בזה. */
+const SKIP_NOTE = 'דילגתי';
+const isSkipped = (e) => !!e && (!!e.skipped || (/^דילגתי/.test(e.note || '') && !(e.sets && e.sets.length)));
+const skipExtraNote = (note) => String(note || '').replace(/^דילגתי( · )?/, '');
+
 function freshDb() {
   return {
     v: 1,
@@ -59,7 +65,11 @@ function normalize(d) {
   if (d.exercises.pec_fly && !d.exercises.pec_fly.img) d.exercises.pec_fly.img = 'Butterfly';
   migrateLayout(d);
   for (const p of Object.values(d.plans)) p.list = (p.list || []).filter((id) => d.exercises[id]);
-  for (const s of d.sessions) { s.ex = s.ex || {}; s.id = s.id || 's' + Math.random().toString(36).slice(2); }
+  for (const s of d.sessions) {
+    s.ex = s.ex || {};
+    s.id = s.id || 's' + Math.random().toString(36).slice(2);
+    for (const e of Object.values(s.ex)) if (isSkipped(e)) e.skipped = true;
+  }
   return d;
 }
 /* מעבר חד-פעמי לחלוקה החדשה של האימונים (בלי זוגות). תרגילים שהמשתמש הוסיף בעצמו נשארים בסוף אותו אימון.
@@ -141,7 +151,7 @@ function lastPerf(exId, skipId) {
   for (const s of sorted()) {
     if (s.id === skipId) continue;
     const e = s.ex && s.ex[exId];
-    if (e && ((e.sets && e.sets.length) || e.note)) return { date: s.date, sets: e.sets || [], note: e.note || '' };
+    if (e && !isSkipped(e) && ((e.sets && e.sets.length) || e.note)) return { date: s.date, sets: e.sets || [], note: e.note || '' };
   }
   return null;
 }
@@ -344,7 +354,7 @@ function render() {
     a.classList.toggle('live', a.dataset.tab === 'home' && !!draft && r.name !== 'w');
   });
   window.scrollTo(0, 0);
-  if (r.name === 'w') updateProgress();
+  if (r.name === 'w') { updateProgress(); updateClock(); }
   if (r.name === 'log') drawChart();
   wake(r.name === 'w');
 }
@@ -382,7 +392,7 @@ function viewHome() {
     const s = ss.find((x) => x.date === day);
     h += `<div class="day ${s ? 'did p' + esc(s.plan) : ''} ${day === today ? 'today' : ''}"><i>${s ? esc(s.plan) : ''}</i>${DAY_LETTERS[i]}</div>`;
   }
-  h += '</div></section>';
+  h += '</div><a class="btn sm ghost" style="margin-top:10px;width:100%" href="#/log" data-act="muscleMap">מפת השרירים של השבוע</a></section>';
 
   if (last) {
     const p = db.plans[last.plan];
@@ -416,9 +426,70 @@ function weightCard() {
   }
   const l = ws[ws.length - 1];
   const p = ws[ws.length - 2];
+  const goal = db.settings.weightGoal;
   return `<section class="card"><h3>משקל גוף<span class="muted small">${rel(l.date)}</span></h3>
     <div class="row" style="align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:32px;line-height:1">${n(l.kg)}</b><span class="muted">${KG}</span>${p ? `<span class="tag plain">${weightDelta(p.kg, l.kg)} מהשקילה הקודמת</span>` : ''}</div>
-    <div class="row" style="margin-top:12px"><button type="button" class="btn sm line" style="flex:1" data-act="weighSheet">${IC.plus} שקילה חדשה</button><button type="button" class="btn sm ghost" style="flex:1" data-act="weightChart">לגרף</button></div></section>`;
+    ${goal ? goalHtml(ws, goal) : ''}
+    <div class="row" style="margin-top:12px"><button type="button" class="btn sm line" style="flex:1" data-act="weighSheet">${IC.plus} שקילה</button><button type="button" class="btn sm ghost" style="flex:1" data-act="goalSheet">${goal ? 'שנה יעד' : 'קבע יעד'}</button><button type="button" class="btn sm ghost" style="flex:1" data-act="weightChart">לגרף</button></div></section>`;
+}
+/* מגמת המשקל: שיפוע (ק"ג ליום) לפי השקילות של 6 השבועות האחרונים */
+function weightTrend(ws) {
+  if (ws.length < 3) return null;
+  const last = parseISO(ws[ws.length - 1].date);
+  const pts = ws.filter((w) => (last - parseISO(w.date)) / 86400000 <= 42).map((w) => ({ x: (parseISO(w.date) - last) / 86400000, y: w.kg }));
+  if (pts.length < 3 || -pts[0].x < 10) return null;
+  const mx = pts.reduce((a, q) => a + q.x, 0) / pts.length;
+  const my = pts.reduce((a, q) => a + q.y, 0) / pts.length;
+  let num2 = 0, den = 0;
+  for (const q of pts) { num2 += (q.x - mx) * (q.y - my); den += (q.x - mx) ** 2; }
+  return den ? num2 / den : null;
+}
+function goalHtml(ws, goal) {
+  const cur = ws[ws.length - 1].kg;
+  const rem = round1(cur - goal);
+  if (Math.abs(rem) <= 0.2) return `<p style="margin-top:10px"><span class="tag ok">הגעת ליעד, ${n(goal)} ${KG}</span></p>`;
+  const dir = rem > 0 ? 'לרדת' : 'לעלות';
+  // התקדמות מהשקילה הראשונה ועד היעד
+  const start = ws[0].kg;
+  const total = start - goal;
+  const pct = total && Math.sign(total) === Math.sign(rem) ? Math.max(0, Math.min(1, (start - cur) / total)) : 0;
+  let eta = '';
+  const slope = weightTrend(ws);
+  if (slope != null && Math.abs(slope) > 0.005) {
+    if (Math.sign(slope) === -Math.sign(rem)) {
+      const weeks = Math.ceil(Math.abs(rem / slope) / 7);
+      if (weeks <= 104) eta = `בקצב של השבועות האחרונים: עוד כ-${weeks} ${weeks === 1 ? 'שבוע' : 'שבועות'}`;
+    } else eta = 'בשבועות האחרונים המגמה הפוכה ליעד';
+  }
+  return `<div class="goal">
+    <p class="small" style="margin-top:10px">יעד <b>${n(goal)} ${KG}</b> · נשארו ${n(Math.abs(rem))} ${KG} ${dir}</p>
+    <div class="prog" style="margin-top:6px"><i style="width:${Math.round(pct * 100)}%;background:var(--ok)"></i></div>
+    ${eta ? `<p class="muted small" style="margin-top:6px">${eta}</p>` : ''}
+  </div>`;
+}
+function goalSheet() {
+  const ws = weightsSorted();
+  const g = db.settings.weightGoal;
+  const v = g || (ws.length ? ws[ws.length - 1].kg : '');
+  openSheet(`<div class="grab"></div>
+    <div class="sheet-h"><h2>יעד משקל</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="סגור">${IC.x}</button></div>
+    <form id="goal-form" autocomplete="off">
+      <div class="stp"><div class="ctl">
+        <button type="button" data-act="gstep" data-d="-0.5" aria-label="פחות">−</button>
+        <input id="goal-kg" name="goal" inputmode="decimal" value="${v === '' ? '' : n(v)}" placeholder="—" aria-label="יעד בקילוגרמים">
+        <button type="button" data-act="gstep" data-d="0.5" aria-label="יותר">+</button>
+      </div><span class="u">${KG}</span></div>
+      <p class="muted small" style="margin-top:10px">היעד יופיע בכרטיס המשקל ובגרף, עם הערכה מתי תגיע אליו לפי הקצב.</p>
+      <div class="stack"><button type="submit" class="btn primary big">שמור יעד</button>
+      ${g ? '<button type="button" class="btn ghost" data-act="clearGoal">הסר יעד</button>' : ''}</div>
+    </form>`);
+}
+function saveGoal(form) {
+  const g = num(form.elements.goal.value);
+  if (g == null || g < 20 || g > 400) { toast('כדאי להזין יעד תקין בקילוגרמים'); return; }
+  db.settings.weightGoal = round1(g);
+  save();
+  closeSheet(() => { render(); toast('היעד נשמר'); });
 }
 function weighList() {
   const rows = weightsSorted().slice(-8).reverse();
@@ -476,7 +547,9 @@ function sessLines(s, max) {
   for (const id of shown) {
     const e = s.ex[id];
     const ex = exDef(id, e);
-    const txt = [sumSets(ex, e.sets), esc(e.note)].filter(Boolean).join(' · ');
+    const txt = isSkipped(e)
+      ? `<span class="tag warn">דילגתי</span>${skipExtraNote(e.note) ? ' ' + esc(skipExtraNote(e.note)) : ''}`
+      : [sumSets(ex, e.sets), esc(e.note)].filter(Boolean).join(' · ');
     h += `<li><span>${esc(ex.name)}</span><span>${txt}</span></li>`;
   }
   if (max && ids.length > max) h += `<li><span class="muted">ועוד ${ids.length - max} תרגילים</span><span></span></li>`;
@@ -527,7 +600,8 @@ function editSession(sid) {
     const sets = ((e && e.sets) || []).map((x) => ({ w: x.w != null ? x.w : null, r: x.r != null ? x.r : null, done: true }));
     const fill = makeSets(id);
     for (let i = sets.length; i < fill.length; i++) sets.push(fill[i]);
-    draft.ex[id] = { sets, note: (e && e.note) || '' };
+    const skipped = isSkipped(e);
+    draft.ex[id] = { sets, note: skipped ? skipExtraNote(e.note) : (e && e.note) || '', skipped };
   }
   ui.openPairs = new Set(pairsOf(list).map((_, i) => i));
   stopTimer();
@@ -536,13 +610,44 @@ function editSession(sid) {
 }
 function progress() {
   let total = 0, done = 0;
-  if (draft) for (const id of draft.list) for (const s of draft.ex[id].sets) { total++; if (s.done) done++; }
+  if (draft) for (const id of draft.list) {
+    if (draft.ex[id].skipped) continue; // תרגיל שדילגו עליו לא נספר
+    for (const s of draft.ex[id].sets) { total++; if (s.done) done++; }
+  }
   return { total, done };
 }
-const exFinished = (id) => draft.ex[id].sets.every((s) => s.done);
+const exFinished = (id) => draft.ex[id].skipped || draft.ex[id].sets.every((s) => s.done);
 function currentPair() {
   const ps = pairsOf(draft.list);
   return ps.findIndex((ids) => !ids.every(exFinished));
+}
+/* שעון אימון: כמה זמן עבר מתחילת האימון */
+function updateClock() {
+  const el = document.getElementById('w-clock');
+  if (!el || !draft || draft.editId) return;
+  const sec = Math.max(0, Math.floor((Date.now() - draft.startedAt) / 1000));
+  if (sec > 6 * 3600) { el.textContent = ''; return; } // אימון שנשכח פתוח
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  el.textContent = h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+setInterval(updateClock, 1000);
+
+/* דילוג על תרגיל באימון הנוכחי */
+function skipExercise(id) {
+  const d = draft && draft.ex[id];
+  if (!d) return;
+  const before = currentPair();
+  d.skipped = true;
+  saveDraft();
+  stopTimer();
+  buzz(10);
+  refreshWorkout(id);
+  toast(`דילגת על ${exDef(id).name}`);
+  if (sheetOpen) return;
+  const pr = progress();
+  if (pr.done === pr.total) { const f = $('#finish'); if (f) setTimeout(() => f.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120); return; }
+  const after = currentPair();
+  if (after >= 0 && after !== before) { const el = $('#pair-' + after); if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120); }
 }
 function updateProgress() {
   const pr = progress();
@@ -559,7 +664,7 @@ function viewWorkout() {
       <div class="row">
         <a class="icon-btn" href="#/" aria-label="חזרה לבית">${IC.back}</a>
         <h1 style="flex:1">${draft.editId ? 'עריכת ' : ''}${esc(plan.name)}<small>${draft.editId ? fmtDate(draft.date) : esc(plan.sub || '')}</small></h1>
-        <span class="prog-txt" id="w-txt"></span>
+        <span class="prog-txt">${draft.editId ? '' : '<b id="w-clock" class="clock" aria-label="זמן מתחילת האימון"></b>'}<span id="w-txt"></span></span>
       </div>
       <div class="prog"><i id="w-fill"></i></div>
     </header>
@@ -608,8 +713,9 @@ function pairsHtml() {
       if (ok) doneRounds++;
       dots += `<i class="${ok ? 'on' : ''}"></i>`;
     }
-    const state = fin ? 'הושלם' : open ? `סט ${Math.min(doneRounds + 1, rounds)} מתוך ${rounds}` : 'פתח';
-    return `<section class="pair ${fin ? 'done' : ''} ${pi === cur ? 'cur' : ''}" id="pair-${pi}">
+    const skip = ids.every((id) => draft.ex[id].skipped);
+    const state = skip ? 'דילגת' : fin ? 'הושלם' : open ? `סט ${Math.min(doneRounds + 1, rounds)} מתוך ${rounds}` : 'פתח';
+    return `<section class="pair ${skip ? 'skip' : fin ? 'done' : ''} ${pi === cur ? 'cur' : ''}" id="pair-${pi}">
       <button type="button" class="pair-h" data-act="togglePair" data-pi="${pi}">
         <span>תרגיל ${pi + 1} מתוך ${ps.length}</span>
         <span class="state">${state}<span class="dots">${dots}</span></span>
@@ -637,8 +743,12 @@ function exRow(id, open) {
       <span class="t"><b>${esc(ex.name)}</b><span>${specTxt(ex)}${ex.target ? ` · יעד: ${esc(ex.target)}` : ''}</span>${last ? `<span>${last}</span>` : ''}</span>
       <span class="chev">${IC.chev}</span>
     </button>`;
-  if (fin) h += `<div class="ex-sum"><span class="tag ok">בוצע</span>${sumSets(ex, d.sets)}</div>`;
-  else if (open) h += easyHint(id) + setLine(id, ci);
+  const doneSets = d.sets.filter((s) => s.done);
+  if (d.skipped) {
+    h += `<div class="ex-sum"><span class="tag warn">דילגתי היום</span>${doneSets.length ? sumSets(ex, doneSets) : ''}
+      <button type="button" class="btn sm ghost" style="margin-inline-start:auto" data-act="unskipEx" data-ex="${esc(id)}">בטל דילוג</button></div>`;
+  } else if (fin) h += `<div class="ex-sum"><span class="tag ok">בוצע</span>${sumSets(ex, d.sets)}</div>`;
+  else if (open) h += easyHint(id) + setLine(id, ci) + `<button type="button" class="btn sm ghost skip-btn" data-act="skipEx" data-ex="${esc(id)}">דלג על התרגיל היום</button>`;
   return h + '</div>';
 }
 function easyHint(id) {
@@ -784,7 +894,11 @@ function sheetSets(id) {
   h += '<div class="row" style="margin-top:10px">';
   h += `<button type="button" class="btn sm line" data-act="addSet" data-ex="${esc(id)}">${IC.plus} הוסף סט</button>`;
   if (d.sets.length > 1) h += `<button type="button" class="btn sm ghost" data-act="rmSet" data-ex="${esc(id)}">הסר סט אחרון</button>`;
-  return h + '</div>';
+  h += '</div>';
+  h += d.skipped
+    ? `<div class="ex-sum" style="margin-top:10px"><span class="tag warn">דילגתי היום</span><button type="button" class="btn sm ghost" style="margin-inline-start:auto" data-act="unskipEx" data-ex="${esc(id)}">בטל דילוג</button></div>`
+    : `<button type="button" class="btn sm ghost skip-btn" data-act="skipEx" data-ex="${esc(id)}">דלג על התרגיל היום</button>`;
+  return h;
 }
 
 function saveWorkout(force) {
@@ -793,8 +907,9 @@ function saveWorkout(force) {
   for (const id of draft.list) {
     const d = draft.ex[id];
     const sets = d.sets.filter((x) => x.done).map((x) => (x.w != null ? { w: x.w, r: x.r } : { r: x.r }));
-    undone += d.sets.length - sets.length;
-    if (sets.length || d.note) s.ex[id] = { name: exDef(id).name, sets, note: d.note || '' };
+    if (!d.skipped) undone += d.sets.length - sets.length;
+    if (d.skipped && !sets.length) s.ex[id] = { name: exDef(id).name, sets: [], note: d.note ? `${SKIP_NOTE} · ${d.note}` : SKIP_NOTE, skipped: true };
+    else if (sets.length || d.note) s.ex[id] = { name: exDef(id).name, sets, note: d.note || '' };
   }
   const sec = (num(draft.run.min) || 0) * 60 + (num(draft.run.sec) || 0);
   const km = num(draft.run.km);
@@ -866,6 +981,10 @@ function viewDone(id) {
       <div class="stat"><b>${vol ? n(Math.round(vol)) : '–'}</b><span>${KG} שהורמו</span></div>
       <div class="stat"><b>${s.dur ? s.dur : '–'}</b><span>דקות</span></div>
     </div>
+    ${(() => {
+      const sk = Object.entries(s.ex).filter(([, e]) => isSkipped(e)).map(([eid, e]) => esc(exDef(eid, e).name));
+      return sk.length ? `<p class="muted small" style="text-align:center;margin-top:12px"><span class="tag warn">דילגת על ${sk.length}</span> ${sk.join(', ')}</p>` : '';
+    })()}
     ${wins.length ? `<section class="card"><h3>שיפורים מהפעם הקודמת</h3><ul class="lines wins">${wins.join('')}</ul></section>` : ''}
     ${s.run ? `<section class="card"><h3>ריצה</h3><div class="kv">${runTags(s.run)}</div></section>` : ''}
     ${np ? `<section class="card"><p class="eyebrow">הבא בתור</p><h3>${esc(np.name)}<span class="muted small">${esc(np.sub || '')}</span></h3></section>` : ''}
@@ -909,7 +1028,7 @@ function chartSeries(key) {
   return pts;
 }
 function chartMeta(key) {
-  if (key === 'body') return { fmt: (v) => n(v), cap: 'משקל גוף (ק"ג)', color: 'var(--A)' };
+  if (key === 'body') return { fmt: (v) => n(v), cap: 'משקל גוף (ק"ג)', color: 'var(--A)', goal: db.settings.weightGoal || null };
   if (key === 'run:sec') return { fmt: fmtTime, cap: 'זמן ריצה (דקות)', color: 'var(--ok)' };
   if (key === 'run:km') return { fmt: (v) => n(v), cap: 'מרחק ריצה (ק"מ)', color: 'var(--ok)' };
   if (key === 'run:pace') return { fmt: fmtTime, cap: 'קצב ריצה (דקות לק"מ, נמוך יותר = מהיר יותר)', color: 'var(--ok)' };
@@ -922,7 +1041,8 @@ function chartMeta(key) {
 function chartSvg(pts, meta) {
   const W = 340, H = 170, pl = 22, pr = 22, pt = 30, pb = 28;
   const vals = pts.map((p) => p.v);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const scale = meta.goal != null ? vals.concat(meta.goal) : vals;
+  let lo = Math.min(...scale), hi = Math.max(...scale);
   if (lo === hi) { lo -= 1; hi += 1; }
   const span = hi - lo;
   lo -= span * 0.15; hi += span * 0.15;
@@ -933,6 +1053,11 @@ function chartSvg(pts, meta) {
   const labelAll = pts.length <= 7;
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(meta.cap)}" style="color:${meta.color}">`;
   s += `<line x1="${pl - 8}" y1="${H - pb + 6}" x2="${W - pr + 8}" y2="${H - pb + 6}" stroke="var(--line)" stroke-width="1"/>`;
+  if (meta.goal != null) {
+    const gy = y(meta.goal).toFixed(1);
+    s += `<line x1="${pl - 8}" y1="${gy}" x2="${W - pr + 8}" y2="${gy}" stroke="var(--ok)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+    s += `<text x="${pl - 6}" y="${(+gy - 5).toFixed(1)}" class="goal-t">יעד ${esc(meta.fmt(meta.goal))}</text>`;
+  }
   if (pts.length > 1) {
     s += `<polygon points="${x(0).toFixed(1)},${H - pb + 6} ${line} ${x(pts.length - 1).toFixed(1)},${H - pb + 6}" fill="currentColor" opacity=".1"/>`;
     s += `<polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -958,13 +1083,71 @@ function drawChart() {
   else if (key === 'body') note += `. מאז ${fmtDate(pts[0].d)}: ${weightDelta(pts[0].v, pts[pts.length - 1].v)}`;
   box.innerHTML = `<div class="chart-wrap">${chartSvg(pts, meta)}</div><p class="chart-note">${esc(note)}</p>`;
 }
+/* ---------- מפת שרירים שבועית ---------- */
+function weekRange(offset) {
+  const d = new Date();
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay() + offset * 7);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  return [iso(start), iso(end)];
+}
+/* סופרים סטים לכל שריר בשבוע: שריר עיקרי מקבל סט שלם, שריר משני חצי סט */
+function muscleWeek(offset) {
+  const [a, b] = weekRange(offset);
+  const sets = {};
+  let workouts = 0;
+  for (const s of db.sessions) {
+    if (s.date < a || s.date > b) continue;
+    workouts++;
+    for (const [id, e] of Object.entries(s.ex)) {
+      const cnt = (e.sets || []).length;
+      if (!cnt) continue;
+      const m = exDef(id, e).muscles || {};
+      for (const k of m.p || []) sets[k] = (sets[k] || 0) + cnt;
+      for (const k of m.s || []) sets[k] = (sets[k] || 0) + cnt / 2;
+    }
+  }
+  return { a, b, sets, workouts };
+}
+const heatLevel = (v) => (v >= 8 ? 3 : v >= 4 ? 2 : v > 0 ? 1 : 0);
+function muscleMapCard() {
+  const off = ui.mweek || 0;
+  const w = muscleWeek(off);
+  const levels = {};
+  for (const [k, v] of Object.entries(w.sets)) levels[k] = heatLevel(v);
+  // השרירים שהתוכנית שלך מכוונת אליהם (שרירים עיקריים בתרגילי A ו-B)
+  const planned = new Set();
+  for (const p of Object.values(db.plans)) for (const id of p.list) for (const k of ((exDef(id).muscles || {}).p || [])) planned.add(k);
+  const worked = Object.entries(w.sets).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
+  const missing = [...planned].filter((k) => !w.sets[k]);
+  const title = off === 0 ? 'השרירים השבוע' : off === -1 ? 'השרירים בשבוע שעבר' : 'השרירים בשבוע';
+  let h = `<section class="card mus heat" style="margin-top:0">
+    <h3>${title}<span class="muted small">${L(fmtShort(w.a) + '–' + fmtShort(w.b))}</span></h3>
+    <div class="row wnav">
+      <button type="button" class="icon-btn" data-act="mweek" data-d="-1" aria-label="שבוע קודם">${IC.back}</button>
+      <span class="muted small" style="flex:1;text-align:center">${w.workouts === 1 ? 'אימון אחד' : w.workouts ? `${w.workouts} אימונים` : 'אין אימונים בשבוע הזה'}</span>
+      <button type="button" class="icon-btn" data-act="mweek" data-d="1" aria-label="שבוע הבא" ${off >= 0 ? 'disabled' : ''}>${IC.chev}</button>
+    </div>
+    <div class="mfig">
+      <figure>${heatSvg('front', levels)}<figcaption>מלפנים</figcaption></figure>
+      <figure>${heatSvg('back', levels)}<figcaption>מאחור</figcaption></figure>
+    </div>
+    <div class="hleg"><span><i class="hd h1"></i>1–3 סטים</span><span><i class="hd h2"></i>4–7</span><span><i class="hd h3"></i>8 ומעלה</span></div>`;
+  if (worked.length) {
+    h += `<ul class="lines">${worked.map(([k, v]) => `<li><span>${MUSCLE_NAMES[k] || k}</span><span>${n(v)} סטים</span></li>`).join('')}</ul>`;
+  }
+  if (missing.length && w.workouts) h += `<p class="muted small" style="margin-top:10px">עוד לא עבדו: ${missing.map((k) => MUSCLE_NAMES[k] || k).join(', ')}</p>`;
+  h += '<p class="muted small" style="margin-top:6px">שריר משני בתרגיל נספר כחצי סט.</p></section>';
+  return h;
+}
+
 function viewLog() {
   const ss = sorted();
   const runOpts = [['run:sec', 'זמן'], ['run:km', 'מרחק'], ['run:pace', 'קצב'], ['run:kcal', 'קלוריות']];
   const isRun = ui.chartKey.startsWith('run:');
   const isBody = ui.chartKey === 'body';
   let h = `<header class="top"><div><p class="eyebrow">${ss.length} אימונים</p><h1>יומן</h1></div></header>
-    <section class="card" style="margin-top:0">
+    ${muscleMapCard()}
+    <section class="card">
       <h3>התקדמות</h3>
       <div class="seg" style="margin-bottom:10px">
         <button type="button" class="${isRun ? 'on' : ''}" data-act="chartMode" data-v="run">ריצה</button>
@@ -984,8 +1167,11 @@ function viewLog() {
   for (const s of ss) {
     const p = db.plans[s.plan];
     const bits = [];
-    const cnt = Object.keys(s.ex).length;
+    const entries = Object.values(s.ex);
+    const cnt = entries.filter((e) => !isSkipped(e)).length;
+    const skipped = entries.length - cnt;
     if (cnt) bits.push(`${cnt} תרגילים`);
+    if (skipped) bits.push(`דילגת על ${skipped}`);
     if (s.run && s.run.sec) bits.push(`ריצה ${fmtTime(s.run.sec)}`);
     if (s.feel) bits.push(esc(s.feel));
     h += `<details class="sess p${esc(s.plan)}">
@@ -1416,6 +1602,23 @@ const actions = {
   },
   editEx: (el) => openSheet(exForm(el.dataset.plan, +el.dataset.i), 'p' + el.dataset.plan),
   addEx: (el) => openSheet(exForm(el.dataset.plan, null), 'p' + el.dataset.plan),
+  mweek: (el) => {
+    ui.mweek = Math.min(0, (ui.mweek || 0) + +el.dataset.d);
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+  },
+  muscleMap: () => { ui.mweek = 0; },
+  skipEx: (el) => {
+    const id = el.dataset.ex;
+    if (sheetOpen) closeSheet(() => skipExercise(id));
+    else skipExercise(id);
+  },
+  unskipEx: (el) => {
+    const d = draft && draft.ex[el.dataset.ex];
+    if (!d) return;
+    d.skipped = false;
+    saveDraft();
+    refreshWorkout(el.dataset.ex);
+  },
   transferEx: (el) => {
     const { from, to, ex: id, mode } = el.dataset;
     if (mode === 'copy') return transferEx(from, to, id, 'copy');
@@ -1443,6 +1646,18 @@ const actions = {
   },
   imgSearch: () => imgSearch(),
   weighSheet: () => weighSheet(),
+  goalSheet: () => goalSheet(),
+  gstep: (el) => {
+    const inp = $('#goal-kg');
+    const cur = num(inp.value) ?? 70;
+    inp.value = n(Math.max(20, round1(cur + +el.dataset.d)));
+    buzz(8);
+  },
+  clearGoal: () => {
+    delete db.settings.weightGoal;
+    save();
+    closeSheet(() => { render(); toast('היעד הוסר'); });
+  },
   weightChart: () => { ui.chartKey = 'body'; go('#/log'); },
   wstep: (el) => {
     const inp = $('#weigh-kg');
@@ -1499,6 +1714,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'ex-form') { e.preventDefault(); saveExForm(e.target); }
   if (e.target.id === 'weigh-form') { e.preventDefault(); saveWeigh(e.target); }
+  if (e.target.id === 'goal-form') { e.preventDefault(); saveGoal(e.target); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'img-q') { e.preventDefault(); imgSearch(); }

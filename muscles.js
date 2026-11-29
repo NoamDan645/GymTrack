@@ -48,8 +48,16 @@ const BACK_PATHS = {
 };
 
 function bodySvg(view, m) {
+  return bodySvgWith(view, (k) => 'm' + ((m.p || []).includes(k) ? ' p' : (m.s || []).includes(k) ? ' s' : ''));
+}
+
+/* מפת חום: levels[k] הוא 1 (מעט), 2 (בינוני) או 3 (הרבה) */
+function heatSvg(view, levels) {
+  return bodySvgWith(view, (k) => 'm' + (levels[k] ? ' h' + levels[k] : ''));
+}
+
+function bodySvgWith(view, cls) {
   const paths = view === 'front' ? FRONT_PATHS : BACK_PATHS;
-  const cls = (k) => 'm' + ((m.p || []).includes(k) ? ' p' : (m.s || []).includes(k) ? ' s' : '');
   const half = (flip) => {
     let g = '';
     for (const [k, d] of Object.entries(paths)) g += `<path class="${cls(k)}" d="${d}"/>`;

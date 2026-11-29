@@ -376,3 +376,26 @@ label.field > * { font-size: 16px; }
   .anim img.f2 { animation: none; opacity: 0; }
 }
 .pe-item + .pe-item { border-top: 1px solid var(--line); }
+
+/* ---------- שעון אימון ---------- */
+.prog-txt { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.clock { font-size: 18px; font-weight: 800; color: var(--tx); font-variant-numeric: tabular-nums; direction: ltr; line-height: 1.1; }
+
+/* ---------- דילוג על תרגיל ---------- */
+.skip-btn { width: 100%; margin-top: 6px; min-height: 40px; color: var(--tx2); font-weight: 500; }
+.pair.skip .pair-h { color: var(--warn); }
+.pair.skip .ex-h .t b { color: var(--tx2); }
+.pair.skip .thumb { opacity: .5; }
+
+/* ---------- מפת שרירים שבועית ---------- */
+.heat .m.h1 { fill: var(--A); fill-opacity: .28; }
+.heat .m.h2 { fill: var(--A); fill-opacity: .6; }
+.heat .m.h3 { fill: var(--A); fill-opacity: 1; }
+.hleg { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 12px; color: var(--tx2); }
+.hleg span { display: inline-flex; align-items: center; gap: 6px; }
+.hd { width: 14px; height: 14px; border-radius: 4px; background: var(--A); display: inline-block; }
+.hd.h1 { opacity: .28; } .hd.h2 { opacity: .6; }
+.wnav { margin-bottom: 6px; }
+
+/* ---------- יעד משקל ---------- */
+.chart-wrap .goal-t { fill: var(--ok); font-weight: 700; font-size: 11px; }
